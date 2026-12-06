@@ -9,6 +9,8 @@ from homeassistant.exceptions import HomeAssistantError
 REQUEST_TIMEOUT = 5
 # '$' + serial (4 bytes) + packet + packet counter + length.
 RESPONSE_HEADER_SIZE = 8
+# Every response frame ends with this byte, after the payload.
+RESPONSE_TRAILER = ord("!")
 # Highest byte index read by P2PStatusResponse.
 STATUS_MIN_SIZE = 35
 # Network configuration field sizes, as stored by the device firmware.
@@ -368,12 +370,37 @@ class P2PDevice:
         ipv4: str,
         port: int,
         private_key: int,
+        keep_alive: bool = False,
     ) -> None:
-        """Initialize the API and store the auth so we can make requests."""
+        """Initialize the API and store the auth so we can make requests.
+
+        With keep_alive the TCP connection is kept open between requests. The
+        device serves several requests per connection and closes it after
+        about 6 s idle, so it suits a client that polls more often than that.
+        """
         self.ipv4 = ipv4
         self.port = port
         self.private_key = private_key
+        self.keep_alive = keep_alive
         self._lock = asyncio.Lock()
+        self._reader: asyncio.StreamReader | None = None
+        self._writer: asyncio.StreamWriter | None = None
+
+    async def async_close(self) -> None:
+        """Close the kept connection, if there is one."""
+        async with self._lock:
+            writer = self._writer
+            self._drop_connection()
+            if writer is not None:
+                with contextlib.suppress(OSError):
+                    await writer.wait_closed()
+
+    def _drop_connection(self) -> None:
+        """Forget the current connection and close it without waiting."""
+        if self._writer is not None:
+            self._writer.close()
+        self._reader = None
+        self._writer = None
 
     async def async_get_firmware(self) -> P2PFirmwareResponse:
         """Get the current status of the lichen play."""
@@ -496,7 +523,15 @@ class P2PDevice:
                 async with asyncio.timeout(REQUEST_TIMEOUT):
                     data = await self._async_exchange(request)
             except TimeoutError as err:
+                # The stream may be part way through a frame, so never reuse it.
+                self._drop_connection()
                 raise P2PRequestError("Timed out waiting for device") from err
+            except BaseException:
+                self._drop_connection()
+                raise
+            finally:
+                if not self.keep_alive:
+                    self._drop_connection()
 
         response = P2PResponse(data)
         if response.header != ord("$"):
@@ -506,30 +541,52 @@ class P2PDevice:
         return response
 
     async def _async_exchange(self, request: P2PRequest) -> bytearray:
-        """Open a connection, send the request and read one full response."""
+        """Send the request and read one full response.
+
+        A kept connection may have been closed by the device (idle timeout,
+        reboot, network change), so a failure on it is retried once on a fresh
+        connection. Only a fresh connection closing without a reply means the
+        private key was refused.
+        """
+        if self._writer is not None:
+            try:
+                return await self._async_send_receive(request)
+            except (asyncio.IncompleteReadError, OSError):
+                self._drop_connection()
+
         try:
-            reader, writer = await asyncio.open_connection(self.ipv4, self.port)
+            self._reader, self._writer = await asyncio.open_connection(
+                self.ipv4, self.port
+            )
         except OSError as err:
             raise P2PRequestError("Connection failed") from err
 
         try:
-            writer.write(request.toBytes())
-            await writer.drain()
-
-            # Header is 8 bytes: '$', serial (4), packet, counter, length.
-            # Then read exactly `length` payload bytes.
-            header = await reader.readexactly(RESPONSE_HEADER_SIZE)
-            payload = await reader.readexactly(header[7])
+            return await self._async_send_receive(request)
         except asyncio.IncompleteReadError as err:
             # The device closes the connection without replying when the
             # private key is wrong.
             raise P2PRequestError("No response, check private key") from err
         except OSError as err:
             raise P2PRequestError("Failed to send request") from err
-        finally:
-            writer.close()
-            with contextlib.suppress(OSError):
-                await writer.wait_closed()
+
+    async def _async_send_receive(self, request: P2PRequest) -> bytearray:
+        """Write one request on the open connection and read its response."""
+        assert self._reader is not None and self._writer is not None
+        self._writer.write(request.toBytes())
+        await self._writer.drain()
+
+        # Header is 8 bytes: '$', serial (4), packet, counter, length.
+        # Then read exactly `length` payload bytes.
+        header = await self._reader.readexactly(RESPONSE_HEADER_SIZE)
+        payload = await self._reader.readexactly(header[7])
+
+        # On a kept connection the trailing '!' must be consumed too, or it
+        # would be read as the start of the next response.
+        if self.keep_alive:
+            trailer = await self._reader.readexactly(1)
+            if trailer[0] != RESPONSE_TRAILER:
+                raise P2PRequestError("Unexpected trailer")
 
         return bytearray(header + payload)
 

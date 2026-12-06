@@ -46,7 +46,14 @@ class P2PDataUpdateCoordinator(DataUpdateCoordinator):
             private_key=self.config_entry.data[
                 CONF_PRIVATE_KEY
             ],  # , session=async_get_clientsession(hass)
+            keep_alive=True,
         )
+
+    async def async_shutdown(self) -> None:
+        """Close the kept device connection when the entry unloads."""
+        await super().async_shutdown()
+        if (device := getattr(self, "device", None)) is not None:
+            await device.async_close()
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch data from P2PDevice ."""

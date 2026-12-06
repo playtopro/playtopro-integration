@@ -295,3 +295,110 @@ async def test_set_network_config_device_refusal(device) -> None:
         P2PRequest(KEY, 16, 66, bytearray(66))
     )
     assert p2p.P2PConfirmationResponse(raw, 16).result is False
+
+
+# ---------------------------------------------------------------------------
+# Kept connection (keep_alive=True)
+# ---------------------------------------------------------------------------
+
+
+class _KeepAliveDevice:
+    """Fake device that serves several requests per connection, as the firmware does.
+
+    Every response ends with the trailing '!' the firmware sends.
+    """
+
+    def __init__(self) -> None:
+        self.connections = 0
+        self.requests = 0
+        # Close the connection after this many replies on it (None = never).
+        self.close_after: int | None = None
+        # Close a fresh connection without replying (a refused private key).
+        self.refuse = False
+
+    async def handle(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        self.connections += 1
+        served = 0
+        try:
+            while True:
+                header = await reader.readexactly(8)
+                await reader.readexactly(header[7] + 1)  # payload + '!'
+                if self.refuse:
+                    # Like the firmware: read the request, then close on a bad key.
+                    break
+                self.requests += 1
+                writer.write(_packet(1, _status_payload()) + b"!")
+                await writer.drain()
+                served += 1
+                if self.close_after is not None and served >= self.close_after:
+                    break
+        except asyncio.IncompleteReadError:
+            pass
+        finally:
+            writer.close()
+
+
+@pytest.fixture
+async def keep_alive_device() -> AsyncGenerator[tuple[_KeepAliveDevice, P2PDevice]]:
+    """Start a keep-alive fake device and a keep_alive client pointed at it."""
+    fake = _KeepAliveDevice()
+    server = await asyncio.start_server(fake.handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    client = P2PDevice("127.0.0.1", port, KEY, keep_alive=True)
+    yield fake, client
+    await client.async_close()
+    server.close()
+    await server.wait_closed()
+
+
+async def test_keep_alive_reuses_connection(keep_alive_device) -> None:
+    """Several requests share one connection, and the trailer is consumed."""
+    fake, client = keep_alive_device
+    for _ in range(3):
+        status = await client.async_get_status()
+        assert status.packet == 1
+
+    assert fake.requests == 3
+    assert fake.connections == 1
+
+
+async def test_keep_alive_reconnects_after_device_closes(keep_alive_device) -> None:
+    """A connection the device closed (idle timeout, reboot) is replaced transparently."""
+    fake, client = keep_alive_device
+    fake.close_after = 1
+
+    await client.async_get_status()
+    await asyncio.sleep(0.05)  # let the close reach the client
+    await client.async_get_status()
+
+    assert fake.requests == 2
+    assert fake.connections == 2
+
+
+async def test_keep_alive_refused_key_on_fresh_connection(keep_alive_device) -> None:
+    """Only a fresh connection closing without a reply is reported as a key problem."""
+    fake, client = keep_alive_device
+    fake.refuse = True
+
+    with pytest.raises(P2PRequestError, match="check private key"):
+        await client.async_get_status()
+
+
+async def test_keep_alive_close(keep_alive_device) -> None:
+    """async_close drops the connection; the next request opens a new one."""
+    fake, client = keep_alive_device
+    await client.async_get_status()
+    await client.async_close()
+    await client.async_get_status()
+
+    assert fake.connections == 2
+
+
+async def test_without_keep_alive_each_request_connects(device) -> None:
+    """The default (config and options flows) still connects per request."""
+    client = device(KEY)
+    await client.async_get_status()
+    await client.async_get_status()
+    assert client._writer is None
