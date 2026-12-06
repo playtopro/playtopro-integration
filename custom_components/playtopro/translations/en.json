@@ -40,6 +40,23 @@
             }
         }
     },
+    "exceptions": {
+        "cannot_connect": {
+            "message": "Unable to connect to the device, check its WiFi connection."
+        },
+        "entry_not_loaded": {
+            "message": "The Playtopro device is not loaded. Check that it is online."
+        },
+        "invalid_config_entry": {
+            "message": "The selected entry is not a Playtopro device."
+        },
+        "invalid_network_config": {
+            "message": "Enter a network name of 1 to 31 characters, and a network key of at most 31 characters."
+        },
+        "network_config_rejected": {
+            "message": "The device rejected the network details."
+        }
+    },
     "options": {
         "abort": {
             "invalid_ip_address": "Invalid IP address."
@@ -83,6 +100,26 @@
                 "description": "Set the WiFi network the device joins. The device saves these details and reconnects, so it will be offline for a few seconds and will not come back if they are wrong — recovering then needs physical access to the device. The SSID and network key can each be up to {max_length} characters. Home Assistant does not store the network key.",
                 "title": "WiFi network"
             }
+        }
+    },
+    "services": {
+        "set_wifi": {
+            "description": "Sets the WiFi network a Playtopro device joins. The device drops off its current network and joins the new one; if the details are wrong it will not come back without physical access.",
+            "fields": {
+                "config_entry_id": {
+                    "description": "The Playtopro device to change.",
+                    "name": "Device"
+                },
+                "password": {
+                    "description": "The key for the network, at most 31 characters. Leave empty for an open network.",
+                    "name": "Network key"
+                },
+                "ssid": {
+                    "description": "The WiFi network the device should join. 1 to 31 characters.",
+                    "name": "Network name (SSID)"
+                }
+            },
+            "name": "Set WiFi network"
         }
     },
     "title": "Playtopro"

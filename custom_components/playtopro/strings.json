@@ -85,5 +85,42 @@
     "abort": {
       "invalid_ip_address": "Invalid IP address."
     }
+  },
+  "services": {
+    "set_wifi": {
+      "name": "Set WiFi network",
+      "description": "Sets the WiFi network a Playtopro device joins. The device drops off its current network and joins the new one; if the details are wrong it will not come back without physical access.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Device",
+          "description": "The Playtopro device to change."
+        },
+        "ssid": {
+          "name": "Network name (SSID)",
+          "description": "The WiFi network the device should join. 1 to 31 characters."
+        },
+        "password": {
+          "name": "Network key",
+          "description": "The key for the network, at most 31 characters. Leave empty for an open network."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_config_entry": {
+      "message": "The selected entry is not a Playtopro device."
+    },
+    "entry_not_loaded": {
+      "message": "The Playtopro device is not loaded. Check that it is online."
+    },
+    "invalid_network_config": {
+      "message": "Enter a network name of 1 to 31 characters, and a network key of at most 31 characters."
+    },
+    "cannot_connect": {
+      "message": "Unable to connect to the device, check its WiFi connection."
+    },
+    "network_config_rejected": {
+      "message": "The device rejected the network details."
+    }
   }
 }

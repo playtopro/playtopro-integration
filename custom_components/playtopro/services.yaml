@@ -1,0 +1,17 @@
+set_wifi:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: playtopro
+    ssid:
+      required: true
+      example: "MyNetwork"
+      selector:
+        text:
+    password:
+      required: false
+      selector:
+        text:
+          type: password

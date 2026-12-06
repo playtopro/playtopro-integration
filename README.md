@@ -158,6 +158,20 @@ Notes:
 - If Home Assistant and the device end up on different networks, they will no longer be able to
   reach each other.
 
+### WiFi network from an action
+
+The same change is available as the `playtopro.set_wifi` action, for scripts or **Developer tools → Actions**:
+
+```yaml
+action: playtopro.set_wifi
+data:
+  config_entry_id: <the device's config entry>
+  ssid: MyNetwork
+  password: my-network-key
+```
+
+The warning above applies here too: wrong details take the device off the network.
+
 ---
 
 ## 🧠 How It Works

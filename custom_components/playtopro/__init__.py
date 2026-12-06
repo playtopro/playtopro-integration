@@ -33,13 +33,19 @@
 # python3 -m script.translations develop
 
 from __future__ import annotations
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN
+import voluptuous as vol
+
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.const import CONF_PASSWORD, Platform
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
+
+from .const import ATTR_CONFIG_ENTRY_ID, CONF_SSID, DOMAIN, SERVICE_SET_WIFI
 from .coordinator import P2PDataUpdateCoordinator
+from .P2PDevice import InvalidNetworkConfigError, P2PError
 
 # NEW: import the helper functions
 from .frontend import JSModuleRegistration
@@ -47,6 +53,57 @@ from .frontend import JSModuleRegistration
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.SWITCH]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+SET_WIFI_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Required(CONF_SSID): cv.string,
+        vol.Optional(CONF_PASSWORD, default=""): cv.string,
+    }
+)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the integration's actions."""
+
+    async def async_set_wifi(call: ServiceCall) -> None:
+        """Set the WiFi network a device joins, the same as the options flow.
+
+        The device drops off its current network to join the new one.
+        """
+        entry = hass.config_entries.async_get_entry(call.data[ATTR_CONFIG_ENTRY_ID])
+        if entry is None or entry.domain != DOMAIN:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="invalid_config_entry"
+            )
+        if entry.state is not ConfigEntryState.LOADED:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="entry_not_loaded"
+            )
+
+        coordinator: P2PDataUpdateCoordinator = entry.runtime_data
+        try:
+            response = await coordinator.device.async_set_network_config(
+                call.data[CONF_SSID], call.data[CONF_PASSWORD]
+            )
+        except InvalidNetworkConfigError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="invalid_network_config"
+            ) from err
+        except P2PError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="cannot_connect"
+            ) from err
+
+        if not response.result:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="network_config_rejected"
+            )
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_SET_WIFI, async_set_wifi, schema=SET_WIFI_SCHEMA
+    )
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
