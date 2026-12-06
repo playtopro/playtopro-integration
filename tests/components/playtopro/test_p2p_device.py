@@ -7,6 +7,7 @@ import pytest
 
 from homeassistant.components.playtopro import P2PDevice as p2p
 from homeassistant.components.playtopro.P2PDevice import (
+    InvalidNetworkConfigError,
     P2PDevice,
     P2PError,
     P2PRequest,
@@ -25,6 +26,12 @@ PACKET_NO_REPLY = 50
 PACKET_HANG = 51
 PACKET_WRONG_PACKET = 52
 
+# SSID the fake device reports for a Get Network Configuration request.
+FAKE_SSID = "HomeNet"
+
+# Requests the fake device received, newest last, so tests can assert bytes.
+RECEIVED: list[bytes] = []
+
 
 def _packet(packet: int, payload: bytes, header: bytes = b"$") -> bytes:
     """Build a response the way the device does: header, serial, ids, payload."""
@@ -34,6 +41,17 @@ def _packet(packet: int, payload: bytes, header: bytes = b"$") -> bytes:
         + bytes([packet, 0, len(payload)])
         + payload
     )
+
+
+def _network_config_frame(ssid: str) -> bytes:
+    """Build a Get Network Configuration reply the way the device does.
+
+    Payload is a result flag, the SSID length and a null padded 32 byte SSID
+    field, and the device appends a trailing '!' the client does not read.
+    """
+    encoded = ssid.encode()
+    payload = bytes([1, len(encoded)]) + encoded.ljust(32, b"\x00")
+    return _packet(15, payload) + b"!"
 
 
 def _status_payload() -> bytes:
@@ -53,7 +71,9 @@ def _status_payload() -> bytes:
 
 
 async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-    request = await reader.read(64)
+    # Large enough for the longest request, Set Network Configuration at 75 bytes.
+    request = await reader.read(512)
+    RECEIVED.append(bytes(request))
     packet = request[5]
     if packet == 0:
         writer.write(
@@ -63,6 +83,11 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) ->
         writer.write(_packet(1, _status_payload()))
     elif packet == 8:
         writer.write(_packet(8, b"\x01"))
+    elif packet == 15:
+        writer.write(_network_config_frame(FAKE_SSID))
+    elif packet == 16:
+        # The device accepts the details unless the SSID field is empty.
+        writer.write(_packet(16, bytes([request[8] > 0])))
     elif packet == PACKET_HANG:
         await asyncio.sleep(30)
     elif packet == PACKET_WRONG_PACKET:
@@ -75,6 +100,7 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) ->
 @pytest.fixture
 async def device() -> AsyncGenerator[Callable[[int], P2PDevice]]:
     """Start a fake device and return a factory for clients pointed at it."""
+    RECEIVED.clear()
     server = await asyncio.start_server(_handle, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     yield lambda key=SERIAL: P2PDevice("127.0.0.1", port, key)
@@ -165,3 +191,107 @@ async def test_connection_refused() -> None:
 
     with pytest.raises(P2PRequestError, match="Unable to get status"):
         await P2PDevice("127.0.0.1", port, KEY).async_get_status()
+
+
+async def test_get_network_config_parses_ssid(device) -> None:
+    """The configured SSID is read back without its null padding."""
+    response = await device(KEY).async_get_network_config()
+    assert response.result is True
+    assert response.ssid == FAKE_SSID
+
+
+async def test_get_network_config_empty_ssid(device) -> None:
+    """An unconfigured device reports an empty SSID rather than padding."""
+    response = p2p.P2PNetworkConfigResponse(
+        p2p.P2PResponse(bytearray(_packet(15, bytes([1, 0]) + b"\x00" * 32)))
+    )
+    assert response.ssid == ""
+
+
+async def test_get_network_config_decodes_utf8(device) -> None:
+    """A multi-byte SSID is decoded by byte length, not character count."""
+    frame = _network_config_frame("caf\u00e9")
+    response = p2p.P2PNetworkConfigResponse(
+        p2p.P2PResponse(bytearray(frame[: 8 + frame[7]]))
+    )
+    assert response.ssid == "caf\u00e9"
+
+
+async def test_get_network_config_wrong_size_rejected() -> None:
+    """A reply that is not the expected size raises instead of reading garbage."""
+    with pytest.raises(P2PError, match="unexpected response size"):
+        p2p.P2PNetworkConfigResponse(p2p.P2PResponse(bytearray(_packet(15, b"\x01"))))
+
+
+async def test_set_network_config_sends_expected_bytes(device) -> None:
+    """The request carries both fields null padded to 32 bytes, as stored."""
+    response = await device(KEY).async_set_network_config("HomeNet", "s3cret")
+    assert response.result is True
+
+    request = RECEIVED[-1]
+    assert request[5] == 16
+    # 1 byte length + 32 byte field, twice.
+    assert request[7] == 66
+    assert len(request) == 8 + 66 + 1
+    assert request.endswith(b"!")
+
+    assert request[8] == len("HomeNet")
+    assert request[9:41] == b"HomeNet".ljust(32, b"\x00")
+    assert request[41] == len("s3cret")
+    assert request[42:74] == b"s3cret".ljust(32, b"\x00")
+
+
+async def test_set_network_config_open_network(device) -> None:
+    """An empty network key is sent as a zero length field."""
+    await device(KEY).async_set_network_config("OpenNet", "")
+
+    request = RECEIVED[-1]
+    assert request[8] == len("OpenNet")
+    assert request[41] == 0
+    assert request[42:74] == b"\x00" * 32
+
+
+async def test_set_network_config_accepts_longest_values(device) -> None:
+    """31 bytes is the longest value the device can store."""
+    await device(KEY).async_set_network_config("A" * 31, "B" * 31)
+
+    request = RECEIVED[-1]
+    assert request[8] == 31
+    assert request[41] == 31
+
+
+@pytest.mark.parametrize(
+    ("ssid", "password"),
+    [
+        ("A" * 32, "key"),
+        ("ssid", "B" * 32),
+        ("\u00e9" * 16, "key"),
+    ],
+)
+async def test_set_network_config_rejects_oversized_values(
+    device, ssid: str, password: str
+) -> None:
+    """Values too long for the device's fields are refused before sending."""
+    with pytest.raises(InvalidNetworkConfigError, match="too long"):
+        await device(KEY).async_set_network_config(ssid, password)
+    assert not RECEIVED
+
+
+async def test_set_network_config_rejects_empty_ssid(device) -> None:
+    """An empty SSID is refused before sending."""
+    with pytest.raises(InvalidNetworkConfigError, match="must not be empty"):
+        await device(KEY).async_set_network_config("", "key")
+    assert not RECEIVED
+
+
+async def test_set_network_config_device_refusal(device) -> None:
+    """A device that refuses the details reports a false result."""
+    response = await device(KEY).async_set_network_config("HomeNet", "s3cret")
+    assert response.result is True
+
+    # The fake device refuses when the SSID length byte is zero, which the
+    # client will not send, so drive the packet directly.
+    raw = await device(KEY).async_get_response(
+        P2PRequest(KEY, 16, 66, bytearray(66))
+    )
+    assert p2p.P2PConfirmationResponse(raw, 16).result is False

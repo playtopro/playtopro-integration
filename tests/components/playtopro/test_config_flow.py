@@ -9,11 +9,16 @@ from homeassistant.components.playtopro.const import (
     CONF_FIRMWARE,
     CONF_PRIVATE_KEY,
     CONF_SERIAL_NUMBER,
+    CONF_SSID,
     DOMAIN,
 )
-from homeassistant.components.playtopro.P2PDevice import P2PError, P2PRequestError
+from homeassistant.components.playtopro.P2PDevice import (
+    InvalidNetworkConfigError,
+    P2PError,
+    P2PRequestError,
+)
 from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF
-from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
@@ -292,3 +297,194 @@ async def test_zeroconf_then_user_flow_in_progress(
     await hass.async_block_till_done()
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+# ---------------------------------------------------------------------------
+# Options: WiFi network
+# ---------------------------------------------------------------------------
+
+WIFI_INPUT = {CONF_SSID: "NewNet", CONF_PASSWORD: "s3cret"}
+
+
+async def _open_wifi_step(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
+    """Add the entry and walk the options menu to the WiFi step."""
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.MENU
+    assert set(result["menu_options"]) == {"connection", "wifi"}
+
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "wifi"}
+    )
+
+
+@pytest.mark.usefixtures("mock_wifi_device")
+async def test_options_menu_offers_wifi(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """The options flow offers a WiFi step alongside connection details."""
+    result = await _open_wifi_step(hass, mock_config_entry)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "wifi"
+
+
+async def test_options_wifi_prefills_current_ssid(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_wifi_device: MagicMock,
+) -> None:
+    """The SSID the device reports is suggested in the form."""
+    result = await _open_wifi_step(hass, mock_config_entry)
+
+    assert mock_wifi_device.async_get_network_config.called
+    suggested = {
+        key.schema: key.description["suggested_value"]
+        for key in result["data_schema"].schema
+        if key.description and "suggested_value" in key.description
+    }
+    assert suggested[CONF_SSID] == "HomeNet"
+
+
+async def test_options_wifi_success(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_wifi_device: MagicMock,
+) -> None:
+    """Submitting the form sends the details and stores nothing."""
+    result = await _open_wifi_step(hass, mock_config_entry)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], WIFI_INPUT
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    mock_wifi_device.async_set_network_config.assert_called_once_with(
+        "NewNet", "s3cret"
+    )
+
+    # The network key must not be written to the config entry.
+    assert CONF_PASSWORD not in mock_config_entry.data
+    assert CONF_PASSWORD not in mock_config_entry.options
+    assert CONF_SSID not in mock_config_entry.data
+
+
+async def test_options_wifi_open_network(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_wifi_device: MagicMock,
+) -> None:
+    """An omitted network key is sent as an empty string."""
+    result = await _open_wifi_step(hass, mock_config_entry)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_SSID: "OpenNet"}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    mock_wifi_device.async_set_network_config.assert_called_once_with("OpenNet", "")
+
+
+async def test_options_wifi_unreadable_ssid_still_shows_form(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_wifi_device: MagicMock,
+) -> None:
+    """A device that will not report its SSID does not block the form."""
+    mock_wifi_device.async_get_network_config.side_effect = P2PRequestError("nope")
+
+    result = await _open_wifi_step(hass, mock_config_entry)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "wifi"
+    assert not result["errors"]
+
+
+@pytest.mark.parametrize(
+    ("set_error", "set_result", "expected_error"),
+    [
+        (InvalidNetworkConfigError("too long"), None, "invalid_network_config"),
+        (P2PRequestError("no route"), None, "cannot_connect"),
+        (P2PError("odd reply"), None, "unknown"),
+        (None, False, "network_config_rejected"),
+    ],
+)
+async def test_options_wifi_errors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_wifi_device: MagicMock,
+    set_error: Exception | None,
+    set_result: bool | None,
+    expected_error: str,
+) -> None:
+    """Problems show a translated error and the SSID typed is kept."""
+    if set_error:
+        mock_wifi_device.async_set_network_config.side_effect = set_error
+    else:
+        mock_wifi_device.async_set_network_config.return_value = MagicMock(
+            result=set_result
+        )
+
+    result = await _open_wifi_step(hass, mock_config_entry)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], WIFI_INPUT
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": expected_error}
+
+    suggested = {
+        key.schema: key.description["suggested_value"]
+        for key in result["data_schema"].schema
+        if key.description and "suggested_value" in key.description
+    }
+    assert suggested[CONF_SSID] == "NewNet"
+
+    # Fix the device and retry on the same flow.
+    mock_wifi_device.async_set_network_config.side_effect = None
+    mock_wifi_device.async_set_network_config.return_value = MagicMock(result=True)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], WIFI_INPUT
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_device")
+async def test_options_connection_still_updates_entry(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """The connection step keeps working from behind the new menu."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "connection"}
+    )
+    assert result["step_id"] == "connection"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_HOST: "192.168.1.200", CONF_PORT: PORT}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert mock_config_entry.data[CONF_HOST] == "192.168.1.200"
+
+
+async def test_options_connection_error_keeps_input(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_device: MagicMock
+) -> None:
+    """A failed connection change shows a translated error and keeps the new IP."""
+    mock_device.async_get_firmware.return_value.mode = 0
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "connection"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_HOST: "192.168.1.200", CONF_PORT: PORT}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {
+        "base": "device_must_be_in_setup_mode_to_get_private_key"
+    }
+    defaults = {key.schema: key.default() for key in result["data_schema"].schema}
+    assert defaults[CONF_HOST] == "192.168.1.200"
+    assert mock_config_entry.data[CONF_HOST] == HOST

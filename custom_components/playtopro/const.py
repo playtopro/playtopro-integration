@@ -7,6 +7,7 @@ DOMAIN = "playtopro"
 CONF_SERIAL_NUMBER = "serial_number"
 CONF_FIRMWARE = "firmware"
 CONF_PRIVATE_KEY = "private_key"
+CONF_SSID = "ssid"
 LOGGER = logging.getLogger(__package__)
 SCAN_INTERVAL = timedelta(seconds=3)
 URL_BASE = "/playtopro"

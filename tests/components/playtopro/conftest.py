@@ -49,6 +49,20 @@ def mock_device() -> Generator[MagicMock]:
 
 
 @pytest.fixture
+def mock_wifi_device() -> Generator[MagicMock]:
+    """Mock the P2PDevice the options flow uses for network configuration."""
+    with patch(
+        "homeassistant.components.playtopro.config_flow.P2PDevice", autospec=True
+    ) as device_class:
+        device = device_class.return_value
+        device.async_get_network_config.return_value = MagicMock(
+            result=True, ssid="HomeNet"
+        )
+        device.async_set_network_config.return_value = MagicMock(result=True)
+        yield device
+
+
+@pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
     """Return a configured playtopro entry."""
     return MockConfigEntry(

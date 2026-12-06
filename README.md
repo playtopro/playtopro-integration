@@ -14,6 +14,7 @@ The integration also includes a custom UI card for best user experience.
 - ✅ **Guided setup** via the Home Assistant config flow
 - ✅ **Manual setup** option if discovery is unavailable
 - ✅ **Options flow** to update connection details (host/port)
+- ✅ **WiFi configuration** to move the device to a different network
 
 ---
 
@@ -109,18 +110,53 @@ If automatic discovery does not work, you can add the device manually:
 
 ## ⚙️ Options
 
+Go to **Settings → Devices & Services**, find **Playtopro** and click **Configure**. You can then choose:
+
+- **Connection details** – host and port
+- **WiFi network** – the network the device joins
+
+### Connection details
+
 After initial setup, Zeroconf will automatically update the device IP address if it changes.
 
-You can also manually update connection details:
+You can also update the connection details manually:
 
-1. Go to **Settings → Devices & Services**
-2. Find **Playtopro**
-3. Click **Configure**
-4. Update:
+1. Click **Configure** → **Connection details**
+2. Update:
     - **Host**
     - **Port**
 
 All changes are validated before being applied.
+
+### WiFi network
+
+You can move the device to a different WiFi network without using the cloud app:
+
+1. Click **Configure** → **WiFi network**
+2. The **Network name (SSID)** is prefilled with the network the device is currently using
+3. Enter the new **Network name (SSID)** and **Network key**
+4. Submit
+
+> ⚠️ **Read this before changing the WiFi network.**
+>
+> The device saves the details, then disconnects and reconnects using them. It will be
+> offline for a few seconds, and **if the details are wrong it will not come back** —
+> recovering from that needs physical access to the device.
+>
+> Double-check the network name and key before submitting, and make sure the new network
+> is in range of the device.
+
+Notes:
+
+- The network name must be 1–31 characters, and the key at most 31 characters. These are the
+  limits of the device's own storage, so a longer WPA2 passphrase cannot be used.
+- Leave the **Network key** empty for an open network.
+- Home Assistant **does not store the network key**. The device only accepts it, never reports
+  it back, so the field is empty each time the form is opened.
+- After the device reconnects it may have a different IP address. Zeroconf picks this up
+  automatically, so no further action is normally needed.
+- If Home Assistant and the device end up on different networks, they will no longer be able to
+  reach each other.
 
 ---
 

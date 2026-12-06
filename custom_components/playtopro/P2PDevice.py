@@ -11,6 +11,16 @@ REQUEST_TIMEOUT = 5
 RESPONSE_HEADER_SIZE = 8
 # Highest byte index read by P2PStatusResponse.
 STATUS_MIN_SIZE = 35
+# Network configuration field sizes, as stored by the device firmware.
+# The firmware keeps the SSID and the pre-shared key in two 32 byte EEPROM
+# fields and writes `length` bytes into them, so each value has to fit in 31
+# bytes plus a terminator.
+NETWORK_FIELD_SIZE = 32
+NETWORK_VALUE_MAX_SIZE = NETWORK_FIELD_SIZE - 1
+# Get Network Configuration payload: result, SSID length, 32 byte SSID.
+NETWORK_CONFIG_PAYLOAD_SIZE = 2 + NETWORK_FIELD_SIZE
+# Set Network Configuration payload: SSID length + SSID, key length + key.
+SET_NETWORK_CONFIG_PAYLOAD_SIZE = 2 * (1 + NETWORK_FIELD_SIZE)
 
 
 class P2PZone:
@@ -131,6 +141,54 @@ class P2PZoneSleepModeRequest(P2PRequest):
         super().__init__(serial_number, 14, 2, temp)
 
 
+class P2PGetNetworkConfigRequest(P2PRequest):
+    """Defines a get network configuration request."""
+
+    def __init__(self, serial_number: int) -> None:
+        """Initialize the Request for use."""
+        super().__init__(serial_number, 15, 0, bytearray())
+
+
+class P2PSetNetworkConfigRequest(P2PRequest):
+    """Defines a set network configuration request.
+
+    The payload is the SSID length followed by a fixed 32 byte SSID field,
+    then the pre-shared key length followed by a fixed 32 byte key field.
+    Both fields are null padded, which is what the firmware writes to EEPROM.
+    """
+
+    def __init__(self, serial_number: int, ssid: str, password: str) -> None:
+        """Initialize the Request for use."""
+        ssid_bytes = _encode_network_value(ssid, "SSID")
+        password_bytes = _encode_network_value(password, "network key")
+
+        if not ssid_bytes:
+            raise InvalidNetworkConfigError("SSID must not be empty")
+
+        temp: bytearray = bytearray()
+        temp.append(len(ssid_bytes))
+        temp = temp + ssid_bytes.ljust(NETWORK_FIELD_SIZE, b"\x00")
+        temp.append(len(password_bytes))
+        temp = temp + password_bytes.ljust(NETWORK_FIELD_SIZE, b"\x00")
+
+        super().__init__(serial_number, 16, SET_NETWORK_CONFIG_PAYLOAD_SIZE, temp)
+
+
+def _encode_network_value(value: str, field: str) -> bytes:
+    """Encode an SSID or network key to the bytes the device stores.
+
+    Lengths are counted in bytes, not characters, because the firmware copies
+    raw bytes into a fixed size field.
+    """
+    encoded = value.encode("utf-8")
+    if len(encoded) > NETWORK_VALUE_MAX_SIZE:
+        raise InvalidNetworkConfigError(
+            f"{field} is too long, the device accepts up to "
+            f"{NETWORK_VALUE_MAX_SIZE} bytes"
+        )
+    return encoded
+
+
 class P2PResponse:
     """Defines a response packet."""
 
@@ -199,6 +257,40 @@ class P2PConfirmationResponse(P2PResponse):
             raise P2PError(
                 "Unable to get confirmation response, unexpected response packet"
             )
+
+
+class P2PNetworkConfigResponse(P2PResponse):
+    """Network configuration response packet."""
+
+    result: bool
+    ssid: str
+
+    def __init__(self, response: P2PResponse) -> None:
+        """Takes a Response and parses out the configured SSID."""
+
+        super().__init__(response.data)
+
+        if self.packet != 15:
+            raise P2PError(
+                "Unable to get network configuration, unexpected response packet"
+            )
+
+        if self.length != NETWORK_CONFIG_PAYLOAD_SIZE:
+            raise P2PError(
+                "Unable to get network configuration, unexpected response size: "
+                f"{self.length}"
+            )
+
+        self.result = int.from_bytes([self.data[8]], "little") > 0
+        ssid_length = int.from_bytes([self.data[9]], "little")
+
+        if ssid_length > NETWORK_FIELD_SIZE:
+            raise P2PError(
+                f"Unable to get network configuration, bad SSID length: {ssid_length}"
+            )
+
+        # The field is null padded; only `ssid_length` bytes are meaningful.
+        self.ssid = self.data[10 : 10 + ssid_length].decode("utf-8", errors="replace")
 
 
 class P2PStatusResponse(P2PResponse):
@@ -365,6 +457,33 @@ class P2PDevice:
 
         return P2PConfirmationResponse(response, request.packet)
 
+    async def async_get_network_config(self) -> P2PNetworkConfigResponse:
+        """Get the WiFi network the device is configured to join."""
+        request: P2PGetNetworkConfigRequest = P2PGetNetworkConfigRequest(
+            self.private_key
+        )
+
+        response: P2PResponse = await self.async_get_response(request)
+
+        return P2PNetworkConfigResponse(response)
+
+    async def async_set_network_config(
+        self, ssid: str, password: str
+    ) -> P2PConfirmationResponse:
+        """Set the WiFi network the device joins.
+
+        The device stores the details and then re-applies its station
+        configuration, so it drops off the current network for a few seconds
+        and will not come back if the details are wrong.
+        """
+        request: P2PSetNetworkConfigRequest = P2PSetNetworkConfigRequest(
+            self.private_key, ssid, password
+        )
+
+        response: P2PResponse = await self.async_get_response(request)
+
+        return P2PConfirmationResponse(response, request.packet)
+
     async def async_get_response(self, request: P2PRequest) -> P2PResponse:
         """Send a request to the device and return its response.
 
@@ -438,3 +557,7 @@ class DeviceNotFoundError(P2PError):
 
 class InvalidPrivateKeyError(P2PError):
     """Invalid private key."""
+
+
+class InvalidNetworkConfigError(P2PError):
+    """Invalid SSID or network key."""

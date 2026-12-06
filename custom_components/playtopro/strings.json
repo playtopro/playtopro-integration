@@ -45,11 +45,42 @@
     "step": {
       "init": {
         "title": "Playtopro device configuration",
+        "menu_options": {
+          "connection": "Connection details",
+          "wifi": "WiFi network"
+        }
+      },
+      "connection": {
+        "title": "Connection details",
+        "description": "Put the device in setup mode (hold the mode button for 2 seconds) before submitting.",
         "data": {
           "host": "IP Address",
           "port": "Port"
         }
+      },
+      "wifi": {
+        "title": "WiFi network",
+        "description": "Set the WiFi network the device joins. The device saves these details and reconnects, so it will be offline for a few seconds and will not come back if they are wrong — recovering then needs physical access to the device. The SSID and network key can each be up to {max_length} characters. Home Assistant does not store the network key.",
+        "data": {
+          "ssid": "Network name (SSID)",
+          "password": "Network key"
+        },
+        "data_description": {
+          "ssid": "The name of the WiFi network the device should join.",
+          "password": "Leave empty for an open network."
+        }
       }
+    },
+    "error": {
+      "invalid_ip_address": "Invalid IP address.",
+      "invalid_network_config": "Enter a network name of 1 to 31 characters, and a network key of at most 31 characters. Both are limited by the device's storage.",
+      "network_config_rejected": "The device rejected the network details.",
+      "cannot_connect": "Unable to connect to device, check wifi connection",
+      "unknown": "Unexpected response from device, check the Home Assistant logs",
+      "serial_number_mismatch": "Serial number mismatch, check serial printed on your device",
+      "firmware_not_supported": "Device firmware not suppport, connect device to cloud to update",
+      "device_must_be_in_setup_mode_to_get_private_key": "Device must be in setup mode, press and hold mode button for 2 seconds",
+      "failed_to_get_private_key": "Failed to get private key, connect device to cloud for firmware update"
     },
     "abort": {
       "invalid_ip_address": "Invalid IP address."
