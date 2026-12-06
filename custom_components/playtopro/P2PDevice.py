@@ -304,6 +304,7 @@ class P2PStatusResponse(P2PResponse):
     eco_mode: bool
     eco_mode_zones: int
     eco_mode_factor: int
+    firmware: int | None
 
     def __init__(self, response: P2PResponse) -> None:
         """Takes a Response and parses out the current status."""
@@ -336,6 +337,12 @@ class P2PStatusResponse(P2PResponse):
             self.sleep_until_month = int.from_bytes([self.data[28]], "little")
             self.sleep_until_day = int.from_bytes([self.data[29]], "little")
             self.sleep_until_day_of_week = int.from_bytes([self.data[30]], "little")
+            # Firmware version, little endian, at bytes 39-40 of the frame.
+            self.firmware = (
+                int.from_bytes(self.data[39:41], "little")
+                if len(self.data) >= 41
+                else None
+            )
             self.sleep_until_hour = int.from_bytes([self.data[31]], "little")
             self.sleep_until_minute = int.from_bytes([self.data[32]], "little")
             self.sleep_until_second = int.from_bytes([self.data[33]], "little")

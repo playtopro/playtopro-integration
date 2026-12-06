@@ -6,9 +6,17 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import CONF_PRIVATE_KEY, DOMAIN, LOGGER, SCAN_INTERVAL
+from .const import (
+    CONF_FIRMWARE,
+    CONF_PRIVATE_KEY,
+    CONF_SERIAL_NUMBER,
+    DOMAIN,
+    LOGGER,
+    SCAN_INTERVAL,
+)
 from .P2PDevice import P2PConfirmationResponse, P2PDevice, P2PError, P2PStatusResponse
 
 
@@ -67,7 +75,39 @@ class P2PDataUpdateCoordinator(DataUpdateCoordinator):
         except P2PError as e:
             raise UpdateFailed(f"Unable to update data: {e.error}") from e
         else:
+            self._async_update_firmware(self.status_response.firmware)
             return data
+
+    def _async_update_firmware(self, firmware: int | None) -> None:
+        """Keep the stored firmware version current.
+
+        Zeroconf also updates it, but only when mDNS reaches Home Assistant,
+        so take it from the status reply as well.
+        """
+        entry = self.config_entry
+        if firmware is None or int(entry.data[CONF_FIRMWARE]) == firmware:
+            return
+
+        LOGGER.info(
+            "Device %s firmware changed from %s to %s",
+            entry.data[CONF_SERIAL_NUMBER],
+            entry.data[CONF_FIRMWARE],
+            firmware,
+        )
+        self.hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_FIRMWARE: firmware}
+        )
+
+        serial_number = entry.data[CONF_SERIAL_NUMBER]
+        device_registry = dr.async_get(self.hass)
+        for identifier in (int(serial_number), str(serial_number)):
+            if device := device_registry.async_get_device(
+                identifiers={(DOMAIN, identifier)}
+            ):
+                device_registry.async_update_device(
+                    device.id, sw_version=str(firmware)
+                )
+                break
 
     async def async_set_zone_manual_mode(self, zone: int, state: bool) -> bool:
         """Set zone manual mode."""

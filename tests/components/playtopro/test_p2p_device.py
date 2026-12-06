@@ -402,3 +402,17 @@ async def test_without_keep_alive_each_request_connects(device) -> None:
     await client.async_get_status()
     await client.async_get_status()
     assert client._writer is None
+
+
+async def test_status_parses_firmware() -> None:
+    """Firmware 28+ status replies carry the firmware version at bytes 39-40."""
+    payload = bytearray(_status_payload()) + bytes(9)  # full 36 byte payload
+    payload[31:33] = (29).to_bytes(2, "little")  # frame bytes 39-40
+    status = p2p.P2PStatusResponse(p2p.P2PResponse(bytearray(_packet(1, bytes(payload)))))
+    assert status.firmware == 29
+
+
+async def test_status_without_firmware_bytes() -> None:
+    """A shorter status reply has no firmware version rather than garbage."""
+    status = p2p.P2PStatusResponse(p2p.P2PResponse(bytearray(_packet(1, _status_payload()))))
+    assert status.firmware is None
