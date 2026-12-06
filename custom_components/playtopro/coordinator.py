@@ -98,16 +98,11 @@ class P2PDataUpdateCoordinator(DataUpdateCoordinator):
             entry, data={**entry.data, CONF_FIRMWARE: firmware}
         )
 
-        serial_number = entry.data[CONF_SERIAL_NUMBER]
         device_registry = dr.async_get(self.hass)
-        for identifier in (int(serial_number), str(serial_number)):
-            if device := device_registry.async_get_device(
-                identifiers={(DOMAIN, identifier)}
-            ):
-                device_registry.async_update_device(
-                    device.id, sw_version=str(firmware)
-                )
-                break
+        for device in dr.async_entries_for_config_entry(
+            device_registry, entry.entry_id
+        ):
+            device_registry.async_update_device(device.id, sw_version=str(firmware))
 
     async def async_set_zone_manual_mode(self, zone: int, state: bool) -> bool:
         """Set zone manual mode."""
