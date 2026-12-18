@@ -6,9 +6,17 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import CONF_PRIVATE_KEY, DOMAIN, LOGGER, SCAN_INTERVAL
+from .const import (
+    CONF_FIRMWARE,
+    CONF_PRIVATE_KEY,
+    CONF_SERIAL_NUMBER,
+    DOMAIN,
+    LOGGER,
+    SCAN_INTERVAL,
+)
 from .P2PDevice import P2PConfirmationResponse, P2PDevice, P2PError, P2PStatusResponse
 
 
@@ -46,7 +54,14 @@ class P2PDataUpdateCoordinator(DataUpdateCoordinator):
             private_key=self.config_entry.data[
                 CONF_PRIVATE_KEY
             ],  # , session=async_get_clientsession(hass)
+            keep_alive=True,
         )
+
+    async def async_shutdown(self) -> None:
+        """Close the kept device connection when the entry unloads."""
+        await super().async_shutdown()
+        if (device := getattr(self, "device", None)) is not None:
+            await device.async_close()
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch data from P2PDevice ."""
@@ -60,7 +75,34 @@ class P2PDataUpdateCoordinator(DataUpdateCoordinator):
         except P2PError as e:
             raise UpdateFailed(f"Unable to update data: {e.error}") from e
         else:
+            self._async_update_firmware(self.status_response.firmware)
             return data
+
+    def _async_update_firmware(self, firmware: int | None) -> None:
+        """Keep the stored firmware version current.
+
+        Zeroconf also updates it, but only when mDNS reaches Home Assistant,
+        so take it from the status reply as well.
+        """
+        entry = self.config_entry
+        if firmware is None or int(entry.data[CONF_FIRMWARE]) == firmware:
+            return
+
+        LOGGER.info(
+            "Device %s firmware changed from %s to %s",
+            entry.data[CONF_SERIAL_NUMBER],
+            entry.data[CONF_FIRMWARE],
+            firmware,
+        )
+        self.hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_FIRMWARE: firmware}
+        )
+
+        device_registry = dr.async_get(self.hass)
+        for device in dr.async_entries_for_config_entry(
+            device_registry, entry.entry_id
+        ):
+            device_registry.async_update_device(device.id, sw_version=str(firmware))
 
     async def async_set_zone_manual_mode(self, zone: int, state: bool) -> bool:
         """Set zone manual mode."""

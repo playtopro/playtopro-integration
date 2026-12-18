@@ -1,8 +1,10 @@
 {
   "domain": "playtopro",
   "name": "Playtopro",
+  "categories": ["garden_plants"],
   "codeowners": ["@playtopro"],
   "config_flow": true,
+  "connectivity": ["network"],
   "dependencies": ["http", "frontend", "lovelace"],
   "documentation": "https://www.home-assistant.io/integrations/playtopro-integration",
   "integration_type": "device",
@@ -13,10 +15,5 @@
     {
       "type": "_playtopro._tcp.local."
     }
-  ],
-  "frontend": {
-    "extra_module_url": [
-      "/custom_components/playtopro/frontend/playtopro-card.js"
-    ]
-  }
+  ]
 }

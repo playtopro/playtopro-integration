@@ -13,12 +13,32 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
-from .const import CONF_FIRMWARE, CONF_SERIAL_NUMBER, DOMAIN
+from .const import (
+    CONF_FIRMWARE,
+    CONF_PRIVATE_KEY,
+    CONF_SERIAL_NUMBER,
+    CONF_SSID,
+    DOMAIN,
+)
+from .P2PDevice import (
+    NETWORK_VALUE_MAX_SIZE,
+    InvalidNetworkConfigError,
+    P2PConfirmationResponse,
+    P2PDevice,
+    P2PError,
+    P2PNetworkConfigResponse,
+    P2PRequestError,
+)
 from .P2PFlowBase import P2PFlowBase
 
 _LOGGER = logging.getLogger(__name__)
@@ -30,6 +50,21 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Required(CONF_HOST): str,
         vol.Required(CONF_PORT, default=DEFAULT_PORT): int,
         vol.Required(CONF_SERIAL_NUMBER): int,
+    }
+)
+
+
+# Lengths are checked against the device's field sizes when the request is
+# built, so a multi-byte SSID that fits in 31 characters but not 31 bytes is
+# caught too.
+WIFI_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_SSID): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.TEXT)
+        ),
+        vol.Optional(CONF_PASSWORD, default=""): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
     }
 )
 
@@ -218,7 +253,19 @@ class P2POptionsFlowHandler(OptionsFlow, P2PFlowBase):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle the options step for a Lichen PlayToPro device."""
+        """Let the user choose what to configure."""
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["connection", "wifi"],
+        )
+
+    # -----------------------------------------------------------------------
+    # CONNECTION DETAILS
+    # -----------------------------------------------------------------------
+    async def async_step_connection(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle the connection details step for a Lichen PlayToPro device."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
@@ -243,15 +290,97 @@ class P2POptionsFlowHandler(OptionsFlow, P2PFlowBase):
                 # Return
                 return self.async_create_entry(title="", data={})
 
+        # On an error, keep what the user entered rather than the stored values.
+        current = user_input or self.entry.data
+
         return self.async_show_form(
-            step_id="init",
+            step_id="connection",
             data_schema=vol.Schema(
                 {
-                    vol.Required(CONF_HOST, default=self.entry.data[CONF_HOST]): str,
-                    vol.Required(CONF_PORT, default=self.entry.data[CONF_PORT]): int,
+                    vol.Required(CONF_HOST, default=current[CONF_HOST]): str,
+                    vol.Required(CONF_PORT, default=current[CONF_PORT]): int,
                 }
             ),
             errors=errors,
+        )
+
+    # -----------------------------------------------------------------------
+    # WIFI NETWORK
+    # -----------------------------------------------------------------------
+    def _device(self) -> P2PDevice:
+        """Return a device client built from the stored connection details."""
+        return P2PDevice(
+            ipv4=self.entry.data[CONF_HOST],
+            port=int(self.entry.data[CONF_PORT]),
+            private_key=int(self.entry.data[CONF_PRIVATE_KEY]),
+        )
+
+    async def async_step_wifi(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set the WiFi network the device joins.
+
+        The SSID is read back from the device so it can be shown as the
+        default. The network key is never read back and never stored by Home
+        Assistant: the device keeps it and only accepts writes.
+        """
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            ssid: str = user_input[CONF_SSID]
+            password: str = user_input.get(CONF_PASSWORD, "")
+
+            device = self._device()
+
+            try:
+                response: P2PConfirmationResponse = (
+                    await device.async_set_network_config(ssid, password)
+                )
+            except InvalidNetworkConfigError as err:
+                _LOGGER.debug("Rejected network configuration: %s", err.error)
+                errors["base"] = "invalid_network_config"
+            except P2PRequestError as err:
+                _LOGGER.debug("Setting network configuration failed: %s", err.error)
+                errors["base"] = "cannot_connect"
+            except P2PError as err:
+                _LOGGER.warning(
+                    "Setting network configuration failed: %s", err.error
+                )
+                errors["base"] = "unknown"
+            else:
+                if response.result:
+                    return self.async_create_entry(title="", data={})
+                errors["base"] = "network_config_rejected"
+
+            # Keep what the user typed, minus the key, so a typo is easy to fix.
+            return self.async_show_form(
+                step_id="wifi",
+                data_schema=self.add_suggested_values_to_schema(
+                    WIFI_SCHEMA, {CONF_SSID: ssid}
+                ),
+                errors=errors,
+                description_placeholders={"max_length": str(NETWORK_VALUE_MAX_SIZE)},
+            )
+
+        # Read the SSID the device currently holds so it can prefill the form.
+        current_ssid = ""
+        try:
+            network_config: P2PNetworkConfigResponse = (
+                await self._device().async_get_network_config()
+            )
+        except P2PError as err:
+            # Not fatal: the user can still type the SSID.
+            _LOGGER.debug("Unable to read network configuration: %s", err.error)
+        else:
+            current_ssid = network_config.ssid
+
+        return self.async_show_form(
+            step_id="wifi",
+            data_schema=self.add_suggested_values_to_schema(
+                WIFI_SCHEMA, {CONF_SSID: current_ssid}
+            ),
+            errors=errors,
+            description_placeholders={"max_length": str(NETWORK_VALUE_MAX_SIZE)},
         )
 
 
