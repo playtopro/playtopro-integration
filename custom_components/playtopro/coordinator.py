@@ -189,6 +189,25 @@ class P2PDataUpdateCoordinator(DataUpdateCoordinator):
         else:
             return response.result
 
+    async def async_set_eco_mode_factor(self, factor: int) -> bool:
+        """Set the eco mode factor, the percentage of run time used in eco mode."""
+        try:
+            response: P2PConfirmationResponse = (
+                await self.device.async_set_eco_mode_factor(factor)
+            )
+        except P2PError as error:
+            raise HomeAssistantError(
+                f"Unable to set eco mode factor: {error.error}"
+            ) from error
+
+        if not response.result:
+            raise HomeAssistantError("The device rejected the eco mode factor")
+
+        if self.status_response is not None:
+            self.status_response.eco_mode_factor = factor
+            self.async_set_updated_data({"status": self.status_response})
+        return True
+
     async def async_set_zone_eco_mode(self, zone: int, state: bool) -> bool:
         """Set zone eco mode."""
         try:

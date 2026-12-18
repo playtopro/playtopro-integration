@@ -13,6 +13,9 @@ RESPONSE_HEADER_SIZE = 8
 RESPONSE_TRAILER = ord("!")
 # Highest byte index read by P2PStatusResponse.
 STATUS_MIN_SIZE = 35
+# Eco mode factor range, in percent. The firmware rejects values above 100.
+ECO_MODE_FACTOR_MIN = 0
+ECO_MODE_FACTOR_MAX = 100
 # Network configuration field sizes, as stored by the device firmware.
 # The firmware keeps the SSID and the pre-shared key in two 32 byte EEPROM
 # fields and writes `length` bytes into them, so each value has to fit in 31
@@ -130,6 +133,23 @@ class P2PZoneEcoModeRequest(P2PRequest):
         temp = temp + zone.to_bytes(1, "little")
         temp = temp + state.to_bytes(1, "little")
         super().__init__(serial_number, 9, 2, temp)
+
+
+class P2PEcoModeFactorRequest(P2PRequest):
+    """Defines a device eco mode factor request.
+
+    The factor is the percentage of each scheduled run time a zone waters
+    for while eco mode is on (100 waters for the full time).
+    """
+
+    def __init__(self, serial_number: int, factor: int) -> None:
+        """Initialize the Request for use."""
+        if not ECO_MODE_FACTOR_MIN <= factor <= ECO_MODE_FACTOR_MAX:
+            raise InvalidEcoModeFactorError(
+                f"Eco mode factor must be between {ECO_MODE_FACTOR_MIN} and "
+                f"{ECO_MODE_FACTOR_MAX}, got {factor}"
+            )
+        super().__init__(serial_number, 10, 1, bytearray([factor]))
 
 
 class P2PZoneSleepModeRequest(P2PRequest):
@@ -479,6 +499,16 @@ class P2PDevice:
 
         return P2PConfirmationResponse(response, request.packet)
 
+    async def async_set_eco_mode_factor(self, factor: int) -> P2PConfirmationResponse:
+        """Set the eco mode factor, the percentage of run time used in eco mode."""
+        request: P2PEcoModeFactorRequest = P2PEcoModeFactorRequest(
+            self.private_key, factor
+        )
+
+        response: P2PResponse = await self.async_get_response(request)
+
+        return P2PConfirmationResponse(response, request.packet)
+
     async def async_set_zone_sleep_mode(
         self, zone: int, state: bool
     ) -> P2PConfirmationResponse:
@@ -625,3 +655,7 @@ class InvalidPrivateKeyError(P2PError):
 
 class InvalidNetworkConfigError(P2PError):
     """Invalid SSID or network key."""
+
+
+class InvalidEcoModeFactorError(P2PError):
+    """Eco mode factor outside the range the device accepts."""

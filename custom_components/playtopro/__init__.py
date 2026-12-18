@@ -40,17 +40,23 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
-from .const import ATTR_CONFIG_ENTRY_ID, CONF_SSID, DOMAIN, SERVICE_SET_WIFI
+from .const import (
+    ATTR_CONFIG_ENTRY_ID,
+    CONF_SERIAL_NUMBER,
+    CONF_SSID,
+    DOMAIN,
+    SERVICE_SET_WIFI,
+)
 from .coordinator import P2PDataUpdateCoordinator
 from .P2PDevice import InvalidNetworkConfigError, P2PError
 
 # NEW: import the helper functions
 from .frontend import JSModuleRegistration
 
-PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.SWITCH]
+PLATFORMS: list[Platform] = [Platform.NUMBER, Platform.SENSOR, Platform.SWITCH]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -112,6 +118,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Register static path so /playtopro/playtopro-card.js is served
 
     hass.data.setdefault(DOMAIN, {})
+    _async_remove_eco_mode_factor_sensor(hass, entry)
     entry.runtime_data = P2PDataUpdateCoordinator(hass, entry=entry)
     await entry.runtime_data.async_config_entry_first_refresh()
 
@@ -122,6 +129,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await module_register.async_register()
 
     return True
+
+
+def _async_remove_eco_mode_factor_sensor(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> None:
+    """Remove the read-only eco mode factor sensor.
+
+    It was replaced by a number entity with the same unique id, which shows
+    the factor and also sets it.
+    """
+    registry = er.async_get(hass)
+    if entity_id := registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, f"{entry.data[CONF_SERIAL_NUMBER]}_eco_mode_factor"
+    ):
+        registry.async_remove(entity_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

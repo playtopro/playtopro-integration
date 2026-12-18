@@ -42,12 +42,16 @@ export interface GroupConfig {
   icon: string;
   entity_original_name?: string;
   information?: string;
+  // Optional percentage setting shown under the group switch.
+  factor?: {
+    entity_original_name: string;
+    name: string;
+    information?: string;
+  };
   entities: string[];
 }
 
 export interface PlayToProConfig {
-  eco_mode_factor: string;
-  eco_mode: string;
   zones: string[];
   groups: GroupConfig[];
 }
@@ -60,8 +64,6 @@ interface ShowNotificationEventDetail {
 // ----------- Hard-coded entity mapping (adjust later if desired) ------------
 
 const entityConfig: PlayToProConfig = {
-  eco_mode_factor: "sensor.eco_mode_factor",
-  eco_mode: "switch.eco_mode",
   zones: [
     "Zone 01",
     "Zone 02",
@@ -96,6 +98,12 @@ const entityConfig: PlayToProConfig = {
       entity_original_name: "Eco Mode",
       information:
         "Turn on eco mode to save water during cooler and wet weather",
+      factor: {
+        entity_original_name: "Eco Mode Factor",
+        name: "Run time",
+        information:
+          "In eco mode, zones water for this percentage of their scheduled run time",
+      },
       entities: [
         "Zone 01 Eco Mode",
         "Zone 02 Eco Mode",
@@ -179,6 +187,19 @@ export class PlaytoproCard extends LitElement {
     ha-icon.off {
       color: var(--disabled-text-color);
       opacity: 0.6;
+    }
+    .factor {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .factor ha-slider {
+      flex: 1;
+    }
+    .factor .value {
+      min-width: 3.5em;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
     }
     ha-control-select ha-icon {
       vertical-align: middle;
@@ -378,6 +399,76 @@ export class PlaytoproCard extends LitElement {
     }
   }
 
+  private async _setNumber(e: Event) {
+    const slider = e.currentTarget as HTMLInputElement;
+    const entityId = slider.dataset.entityId;
+    const value = Number(slider.value);
+    if (!entityId || !this._hass || Number.isNaN(value)) return;
+
+    try {
+      await this._hass.callService("number", "set_value", {
+        entity_id: entityId,
+        value,
+      });
+    } catch (err) {
+      console.error(`playtopro-card: unable to set ${entityId}`, err);
+    } finally {
+      // The slider is bound with live(), so this puts it back to the
+      // entity's value if the call failed.
+      this.requestUpdate();
+    }
+  }
+
+  private _renderFactor(groupCfg: GroupConfig) {
+    const factor = groupCfg.factor;
+    if (!factor) return html``;
+
+    const entity = this._deviceEntities.find(
+      (e) => e.original_name === factor.entity_original_name
+    );
+    const state: HassEntity | undefined = entity
+      ? this._hass!.states[entity.entity_id]
+      : undefined;
+    if (!entity || !state) return html``;
+
+    const value = Number(state.state);
+    const available = !Number.isNaN(value);
+
+    return html`
+      <div class="entity factor">
+        <span
+          style="cursor:pointer"
+          @click=${this._entityClicked}
+          data-entity-id=${entity.entity_id}
+        >
+          ${factor.name}
+        </span>
+        <ha-slider
+          labeled
+          min=${state.attributes.min ?? 0}
+          max=${state.attributes.max ?? 100}
+          step=${state.attributes.step ?? 1}
+          .value=${live(available ? value : 0)}
+          .disabled=${!available}
+          data-entity-id=${entity.entity_id}
+          @change=${this._setNumber}
+        ></ha-slider>
+        <span class="value">${available ? `${value} %` : "–"}</span>
+        ${factor.information
+          ? html`
+              <ha-icon
+                role="img"
+                aria-label="Information"
+                style="cursor:pointer"
+                icon="mdi:information"
+                data-information=${factor.information}
+                @click=${this._informationClicked}
+              ></ha-icon>`
+          : html``}
+      </div>
+    `;
+  }
+
   // --- render (React: render()) ---
 
   protected render() {
@@ -454,6 +545,8 @@ export class PlaytoproCard extends LitElement {
             </div>
           </div>
 
+          ${this._renderFactor(groupCfg)}
+
           ${entityConfig.zones.map((zone_original_name, index) => {
             // Only show zone rows for entities that belong to this device
             const zoneEntity = this._deviceEntities.find(
@@ -509,7 +602,7 @@ export class PlaytoproCard extends LitElement {
 
   // Lovelace sizing hint
   public getCardSize(): number {
-    return 2 + entityConfig.zones.length;
+    return 3 + entityConfig.zones.length;
   }
 
   // Lovelace editor factory

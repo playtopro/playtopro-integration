@@ -7,6 +7,7 @@ import pytest
 
 from homeassistant.components.playtopro import P2PDevice as p2p
 from homeassistant.components.playtopro.P2PDevice import (
+    InvalidEcoModeFactorError,
     InvalidNetworkConfigError,
     P2PDevice,
     P2PError,
@@ -83,6 +84,8 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) ->
         writer.write(_packet(1, _status_payload()))
     elif packet == 8:
         writer.write(_packet(8, b"\x01"))
+    elif packet == 10:
+        writer.write(_packet(10, b"\x01"))
     elif packet == 15:
         writer.write(_network_config_frame(FAKE_SSID))
     elif packet == 16:
@@ -138,6 +141,27 @@ async def test_command_confirmation(device) -> None:
     """A command returns the device's confirmation."""
     response = await device(KEY).async_set_eco_mode(True)
     assert response.result is True
+
+
+@pytest.mark.parametrize("factor", [0, 55, 100])
+async def test_set_eco_mode_factor_sends_expected_bytes(device, factor: int) -> None:
+    """Packet 10 carries the factor as a single byte."""
+    response = await device(KEY).async_set_eco_mode_factor(factor)
+    assert response.result is True
+
+    request = RECEIVED[-1]
+    assert request[5] == 10
+    assert request[7] == 1
+    assert request[8] == factor
+    assert request == request[:9] + b"!"
+
+
+@pytest.mark.parametrize("factor", [-1, 101, 255])
+async def test_set_eco_mode_factor_rejects_out_of_range(device, factor: int) -> None:
+    """Values the firmware would refuse are rejected before sending."""
+    with pytest.raises(InvalidEcoModeFactorError):
+        await device(KEY).async_set_eco_mode_factor(factor)
+    assert RECEIVED == []
 
 
 async def test_concurrent_requests_are_serialised(device) -> None:
