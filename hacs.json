@@ -2,7 +2,7 @@
   "name": "playtopro Integration",
   "domains": ["playtopro"],
   "country": "AU",
-  "homeassistant": "2026.1.0",
+  "homeassistant": "2026.12.0",
   "render_readme": true,
   "zip_release": true,
   "filename": "playtopro.zip"

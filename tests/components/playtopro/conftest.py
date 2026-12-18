@@ -26,7 +26,7 @@ PRIVATE_KEY = 0x0001E21F
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Skip real entry setup (coordinator, platforms, frontend card)."""
     with patch(
-        "homeassistant.components.playtopro.async_setup_entry", return_value=True
+        "homeassistant.components.playtopro.async_setup_entry", return_value=None
     ) as mock:
         yield mock
 
