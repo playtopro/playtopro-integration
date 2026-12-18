@@ -112,7 +112,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up lichen playtopro from a config entry."""
 
     # Register static path so /playtopro/playtopro-card.js is served
@@ -127,8 +127,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Register custom cards
     module_register = JSModuleRegistration(hass)
     await module_register.async_register()
-
-    return True
 
 
 def _async_remove_eco_mode_factor_sensor(
@@ -146,6 +144,6 @@ def _async_remove_eco_mode_factor_sensor(
         registry.async_remove(entity_id)
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
