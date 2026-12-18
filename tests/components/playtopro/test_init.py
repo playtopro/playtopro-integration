@@ -8,7 +8,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .conftest import SERIAL
 
-from tests.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 
 async def test_eco_mode_factor_sensor_removed(
