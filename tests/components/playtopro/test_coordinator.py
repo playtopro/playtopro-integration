@@ -9,7 +9,7 @@ from homeassistant.helpers import device_registry as dr
 
 from .conftest import FIRMWARE, SERIAL
 
-from tests.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 
 @pytest.fixture

@@ -13,7 +13,7 @@ from homeassistant.components.playtopro.const import (
 )
 from homeassistant.const import CONF_HOST, CONF_PORT
 
-from tests.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 HOST = "192.168.1.137"
 PORT = 1233
