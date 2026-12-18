@@ -42,8 +42,8 @@ export interface GroupConfig {
   icon: string;
   entity_original_name?: string;
   information?: string;
-  // Optional percentage setting shown in the group row; clicking it opens
-  // the entity's more-info dialog to change it.
+  // Optional percentage setting shown in the group row; clicking it opens a
+  // pop-up with a large vertical slider to change it.
   factor?: {
     entity_original_name: string;
     name: string;
@@ -60,6 +60,13 @@ interface ShowNotificationEventDetail {
   message: string;
   duration?: number;
 }
+
+// Material Design Icons paths (mdiChartBoxOutline, mdiCog), inlined so the
+// card needs no icon package.
+const ICON_HISTORY =
+  "M9 17H7V10H9V17M13 17H11V7H13V17M17 17H15V13H17V17M19 19H5V5H19V19.1M19 3H5C3.9 3 3 3.9 3 5V19C3 20.1 3.9 21 5 21H19C20.1 21 21 20.1 21 19V5C21 3.9 20.1 3 19 3Z";
+const ICON_SETTINGS =
+  "M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z";
 
 // ----------- Hard-coded entity mapping (adjust later if desired) ------------
 
@@ -212,6 +219,62 @@ export class PlaytoproCard extends LitElement {
       vertical-align: middle;
       color: var(--primary-color);
     }
+    /* Pop-up laid out like Home Assistant's light brightness dialog. */
+    .dialog-title {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      overflow: hidden;
+    }
+    .dialog-title .breadcrumb {
+      padding: 0;
+      border: none;
+      background: none;
+      color: var(--secondary-text-color);
+      font: inherit;
+      font-size: 14px;
+      line-height: 16px;
+      cursor: pointer;
+    }
+    .dialog-title .breadcrumb:hover {
+      text-decoration: underline;
+    }
+    .dialog-title .main {
+      margin: 0;
+      color: var(--primary-text-color);
+      font-size: 22px;
+      line-height: 28px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .factor-dialog {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 8px 0 24px;
+    }
+    .factor-dialog ha-big-number {
+      font-size: 57px;
+      line-height: 1.1;
+    }
+    .factor-dialog .when {
+      margin-bottom: 24px;
+      color: var(--secondary-text-color);
+      font-weight: 500;
+    }
+    .factor-dialog ha-control-slider {
+      height: 45vh;
+      max-height: 320px;
+      min-height: 200px;
+      --control-slider-thickness: 130px;
+      --control-slider-border-radius: 36px;
+      /* Same blue as the rest of the card. */
+      --control-slider-color: var(--primary-color);
+      --control-slider-background: var(--primary-color);
+      --control-slider-background-opacity: 0.2;
+    }
   `;
 
   // --- HA-managed "props" ---
@@ -229,6 +292,10 @@ export class PlaytoproCard extends LitElement {
   // hass.entities object the list was loaded against. The frontend replaces
   // it whenever the entity registry changes, so a new object means reload.
   private _loadedRegistry?: unknown;
+  // Factor pop-up: the number entity it is open for, and the value shown
+  // while the slider is being dragged.
+  private _factorDialog?: { entityId: string; name: string };
+  private _factorDragValue?: number;
 
   constructor() {
     super();
@@ -431,11 +498,145 @@ export class PlaytoproCard extends LitElement {
         title=${factor.name}
         aria-label="${factor.name}: ${available ? `${value} ${unit}` : "unavailable"}"
         .disabled=${!available}
-        data-entity-id=${entity.entity_id}
-        @click=${this._entityClicked}
+        @click=${() => this._openFactorDialog(entity.entity_id, factor.name)}
       >
         ${available ? `${value} ${unit}` : "–"}
       </button>
+    `;
+  }
+
+  private _openFactorDialog(entityId: string, name: string) {
+    this._factorDialog = { entityId, name };
+    this._factorDragValue = undefined;
+    this.requestUpdate();
+  }
+
+  private _closeFactorDialog = () => {
+    this._factorDialog = undefined;
+    this._factorDragValue = undefined;
+    this.requestUpdate();
+  };
+
+  private _factorSliderMoved = (e: CustomEvent) => {
+    const v = Number(e.detail?.value);
+    this._factorDragValue = Number.isNaN(v) ? undefined : v;
+    this.requestUpdate();
+  };
+
+  private _factorSliderChanged = async (e: CustomEvent) => {
+    const entityId = this._factorDialog?.entityId;
+    const value = Number(e.detail?.value);
+    this._factorDragValue = undefined;
+    if (!entityId || !this._hass || Number.isNaN(value)) return;
+    try {
+      await this._hass.callService("number", "set_value", {
+        entity_id: entityId,
+        value,
+      });
+    } catch (err) {
+      console.error(`playtopro-card: unable to set ${entityId}`, err);
+    } finally {
+      // The slider is bound with live(), so this puts it back to the
+      // entity's value if the call failed.
+      this.requestUpdate();
+    }
+  };
+
+  // Breadcrumb: go to the device's page, as the more-info dialog does.
+  private _openDevicePage = () => {
+    if (!this._deviceId) return;
+    this._closeFactorDialog();
+    history.pushState(null, "", `/config/devices/device/${this._deviceId}`);
+    window.dispatchEvent(new CustomEvent("location-changed"));
+  };
+
+  // Hand over to Home Assistant's own more-info dialog on the given view.
+  private _openMoreInfo(view: "history" | "settings") {
+    const entityId = this._factorDialog?.entityId;
+    if (!entityId) return;
+    this._closeFactorDialog();
+    this.dispatchEvent(
+      new CustomEvent("hass-more-info", {
+        detail: { entityId, view },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  private _renderFactorDialog() {
+    const dialog = this._factorDialog;
+    if (!dialog || !this._hass) return html``;
+    const state: HassEntity | undefined = this._hass.states[dialog.entityId];
+    const value = Number(state?.state);
+    const available =
+      !!state && state.state !== "unavailable" && !Number.isNaN(value);
+    const unit = state?.attributes.unit_of_measurement ?? "%";
+    const deviceName =
+      (this._hass as any).devices?.[this._deviceId ?? ""]?.name_by_user ??
+      (this._hass as any).devices?.[this._deviceId ?? ""]?.name ??
+      "";
+
+    return html`
+      <ha-dialog
+        open
+        .accessibleLabel=${dialog.name}
+        @closed=${this._closeFactorDialog}
+      >
+        <!-- Same header layout as Home Assistant's more-info dialog: the
+             device name as a breadcrumb above the setting's name. -->
+        <span slot="headerTitle" class="dialog-title">
+          ${deviceName
+            ? html`<button class="breadcrumb" @click=${this._openDevicePage}>
+                ${deviceName}
+              </button>`
+            : html``}
+          <p class="main">${dialog.name}</p>
+        </span>
+        <ha-icon-button
+          slot="headerActionItems"
+          .path=${ICON_HISTORY}
+          label="History"
+          @click=${() => this._openMoreInfo("history")}
+        ></ha-icon-button>
+        <ha-icon-button
+          slot="headerActionItems"
+          .path=${ICON_SETTINGS}
+          label="Settings"
+          @click=${() => this._openMoreInfo("settings")}
+        ></ha-icon-button>
+        <div class="factor-dialog">
+          ${available
+            ? html`<ha-big-number
+                .value=${this._factorDragValue ?? value}
+                .unit=${unit}
+                .hass=${this._hass}
+              ></ha-big-number>`
+            : html`<ha-big-number .value=${"–"}></ha-big-number>`}
+          <div class="when">
+            ${state
+              ? html`<ha-relative-time
+                  .hass=${this._hass}
+                  .datetime=${state.last_changed}
+                  capitalize
+                ></ha-relative-time>`
+              : html``}
+          </div>
+          <ha-control-slider
+            vertical
+            .value=${live(available ? value : 0)}
+            .min=${state?.attributes.min ?? 0}
+            .max=${state?.attributes.max ?? 100}
+            .step=${state?.attributes.step ?? 1}
+            .unit=${unit}
+            .locale=${(this._hass as any).locale}
+            .disabled=${!available}
+            label=${dialog.name}
+            @slider-moved=${this._factorSliderMoved}
+            @value-changed=${this._factorSliderChanged}
+          ></ha-control-slider>
+        </div>
+      </ha-dialog>
     `;
   }
 
@@ -566,6 +767,7 @@ export class PlaytoproCard extends LitElement {
           })}
         </div>
       </ha-card>
+      ${this._renderFactorDialog()}
     `;
   }
 
