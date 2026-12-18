@@ -15,7 +15,7 @@ The integration also includes a custom UI card for best user experience.
 - ✅ **Manual setup** option if discovery is unavailable
 - ✅ **Options flow** to update connection details (host/port)
 - ✅ **WiFi configuration** to move the device to a different network
-- ✅ **Eco mode factor**: view and set the share of scheduled run time used in eco mode (also on the card's Eco Mode tab)
+- ✅ **Eco mode factor**: view and set the share of scheduled run time used in eco mode (also on the card: tap the percentage in the Eco Mode row)
 
 ---
 

@@ -42,11 +42,11 @@ export interface GroupConfig {
   icon: string;
   entity_original_name?: string;
   information?: string;
-  // Optional percentage setting shown under the group switch.
+  // Optional percentage setting shown in the group row; clicking it opens
+  // the entity's more-info dialog to change it.
   factor?: {
     entity_original_name: string;
     name: string;
-    information?: string;
   };
   entities: string[];
 }
@@ -97,12 +97,10 @@ const entityConfig: PlayToProConfig = {
       icon: "mdi:leaf",
       entity_original_name: "Eco Mode",
       information:
-        "Turn on eco mode to save water during cooler and wet weather",
+        "Turn on eco mode to save water during cooler and wet weather. In eco mode, zones water for the percentage shown of their scheduled run time; tap it to change",
       factor: {
         entity_original_name: "Eco Mode Factor",
-        name: "Run time",
-        information:
-          "In eco mode, zones water for this percentage of their scheduled run time",
+        name: "Eco run time",
       },
       entities: [
         "Zone 01 Eco Mode",
@@ -189,17 +187,26 @@ export class PlaytoproCard extends LitElement {
       opacity: 0.6;
     }
     .factor {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .factor ha-slider {
-      flex: 1;
-    }
-    .factor .value {
-      min-width: 3.5em;
-      text-align: right;
+      margin-right: 8px;
+      /* Fits within the 24px row height, so every tab is the same height. */
+      height: 24px;
+      box-sizing: border-box;
+      padding: 0 10px;
+      line-height: 22px;
+      border: 1px solid var(--divider-color);
+      border-radius: 16px;
+      background: none;
+      color: var(--primary-text-color);
+      font: inherit;
       font-variant-numeric: tabular-nums;
+      cursor: pointer;
+    }
+    .factor:hover {
+      background: var(--secondary-background-color);
+    }
+    .factor:disabled {
+      color: var(--disabled-text-color);
+      cursor: default;
     }
     ha-control-select ha-icon {
       vertical-align: middle;
@@ -399,26 +406,9 @@ export class PlaytoproCard extends LitElement {
     }
   }
 
-  private async _setNumber(e: Event) {
-    const slider = e.currentTarget as HTMLInputElement;
-    const entityId = slider.dataset.entityId;
-    const value = Number(slider.value);
-    if (!entityId || !this._hass || Number.isNaN(value)) return;
-
-    try {
-      await this._hass.callService("number", "set_value", {
-        entity_id: entityId,
-        value,
-      });
-    } catch (err) {
-      console.error(`playtopro-card: unable to set ${entityId}`, err);
-    } finally {
-      // The slider is bound with live(), so this puts it back to the
-      // entity's value if the call failed.
-      this.requestUpdate();
-    }
-  }
-
+  // The group's percentage setting (eco mode factor), shown as a button in
+  // the group row. Clicking it opens Home Assistant's more-info dialog for
+  // the number entity, like a light's brightness.
   private _renderFactor(groupCfg: GroupConfig) {
     const factor = groupCfg.factor;
     if (!factor) return html``;
@@ -432,40 +422,20 @@ export class PlaytoproCard extends LitElement {
     if (!entity || !state) return html``;
 
     const value = Number(state.state);
-    const available = !Number.isNaN(value);
+    const available = state.state !== "unavailable" && !Number.isNaN(value);
+    const unit = state.attributes.unit_of_measurement ?? "%";
 
     return html`
-      <div class="entity factor">
-        <span
-          style="cursor:pointer"
-          @click=${this._entityClicked}
-          data-entity-id=${entity.entity_id}
-        >
-          ${factor.name}
-        </span>
-        <ha-slider
-          labeled
-          min=${state.attributes.min ?? 0}
-          max=${state.attributes.max ?? 100}
-          step=${state.attributes.step ?? 1}
-          .value=${live(available ? value : 0)}
-          .disabled=${!available}
-          data-entity-id=${entity.entity_id}
-          @change=${this._setNumber}
-        ></ha-slider>
-        <span class="value">${available ? `${value} %` : "–"}</span>
-        ${factor.information
-          ? html`
-              <ha-icon
-                role="img"
-                aria-label="Information"
-                style="cursor:pointer"
-                icon="mdi:information"
-                data-information=${factor.information}
-                @click=${this._informationClicked}
-              ></ha-icon>`
-          : html``}
-      </div>
+      <button
+        class="factor"
+        title=${factor.name}
+        aria-label="${factor.name}: ${available ? `${value} ${unit}` : "unavailable"}"
+        .disabled=${!available}
+        data-entity-id=${entity.entity_id}
+        @click=${this._entityClicked}
+      >
+        ${available ? `${value} ${unit}` : "–"}
+      </button>
     `;
   }
 
@@ -521,6 +491,7 @@ export class PlaytoproCard extends LitElement {
           <div class="entity">
             <span>${groupCfg.name}</span>
             <div style="display:flex;align-items:center;">
+              ${this._renderFactor(groupCfg)}
               ${groupEntityState
                 ? html`
                     <ha-switch
@@ -544,8 +515,6 @@ export class PlaytoproCard extends LitElement {
               }
             </div>
           </div>
-
-          ${this._renderFactor(groupCfg)}
 
           ${entityConfig.zones.map((zone_original_name, index) => {
             // Only show zone rows for entities that belong to this device
@@ -602,7 +571,7 @@ export class PlaytoproCard extends LitElement {
 
   // Lovelace sizing hint
   public getCardSize(): number {
-    return 3 + entityConfig.zones.length;
+    return 2 + entityConfig.zones.length;
   }
 
   // Lovelace editor factory
